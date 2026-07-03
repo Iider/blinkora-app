@@ -1,0 +1,14 @@
+.DS_Store
+*.log
+
+# Dependencies
+node_modules/
+
+# HBuilderX / uni-app generated output
+unpackage/dist/
+unpackage/resources/
+
+# Local package artifacts
+*.apk
+*.aab
+*.ipa

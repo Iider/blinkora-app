@@ -1,0 +1,113 @@
+<template>
+	<view class="page">
+		<view class="card" v-if="!isCheckingConfig">
+			<text class="title">你好呀，欢迎来到 <text class="logo">Blinkora</text> 👋</text>
+			<text class="subtitle">先告诉我你的服务器地址，咱们就可以开始了～</text>
+			<view class="input-wrap">
+				<text class="label">服务器地址</text>
+				<input
+					class="input"
+					v-model="serverUrl"
+					placeholder="例如 http://192.168.1.8:3000"
+					placeholder-class="placeholder"
+				/>
+			</view>
+			<button class="btn" @click="saveAndGo">进入</button>
+		</view>
+	</view>
+</template>
+
+<script>
+	export default {
+		data() {
+			return {
+				serverUrl: '',
+				isCheckingConfig: true
+			}
+		},
+		onLoad() {
+			const savedUrl = uni.getStorageSync('blinkora_server_url') as string | null
+			if (savedUrl != null && savedUrl.length > 0) {
+				uni.redirectTo({ url: '/pages/webview/webview' })
+				return
+			}
+			this.isCheckingConfig = false
+		},
+		methods: {
+			saveAndGo() {
+				if (this.serverUrl.trim().length == 0) {
+					uni.showToast({ title: '请输入服务器地址', icon: 'none' })
+					return
+				}
+				let url = this.serverUrl.trim()
+				if (!/^https?:\/\//i.test(url)) {
+					url = 'http://' + url
+				}
+				uni.setStorageSync('blinkora_server_url', url)
+				uni.redirectTo({ url: '/pages/webview/webview' })
+			}
+		}
+	}
+</script>
+
+<style>
+	.page {
+		flex: 1;
+		justify-content: center;
+		align-items: center;
+		background-color: #0f0f1a;
+	}
+	.card {
+		width: 80%;
+		background-color: rgba(30, 27, 75, 0.85);
+		border-radius: 16px;
+		padding: 24px;
+		z-index: 1;
+	}
+	.title {
+		font-size: 18px;
+		color: #ffffff;
+		margin-bottom: 8px;
+		font-weight: bold;
+	}
+	.logo {
+		color: #a78bfa;
+	}
+	.subtitle {
+		font-size: 13px;
+		color: #a5b4fc;
+		margin-bottom: 20px;
+	}
+	.input-wrap {
+		margin-bottom: 20px;
+	}
+	.label {
+		font-size: 12px;
+		color: #a5b4fc;
+		margin-bottom: 4px;
+	}
+	.input {
+		height: 40px;
+		background-color: rgba(15, 15, 26, 0.6);
+		border-radius: 8px;
+		padding: 0 12px;
+		color: #ffffff;
+		font-size: 14px;
+		border: 1px solid rgba(124, 58, 237, 0.3);
+	}
+	.placeholder {
+		color: #6b7280;
+	}
+	.btn {
+		height: 44px;
+		background: linear-gradient(90deg, #7c3aed, #db2777);
+		border-radius: 8px;
+		color: #ffffff;
+		font-size: 16px;
+		font-weight: bold;
+		border: none;
+	}
+	.btn::after {
+		border: none;
+	}
+</style>

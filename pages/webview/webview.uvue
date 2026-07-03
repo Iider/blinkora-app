@@ -1,0 +1,314 @@
+<template>
+	<view class="container">
+		<view class="status-safe"></view>
+		<web-view
+			v-if="!isCheckingConfig && serverUrl.length > 0 && !loadError"
+			id="blinkora-webview"
+			class="webview"
+			:key="webviewKey"
+			:src="serverUrl"
+			:webview-styles="{ progress: { color: '#7c3aed' } }"
+			@loading="handleLoading"
+			@load="handleLoad"
+			@error="handleError"
+		></web-view>
+		<view v-if="isSplashVisible && !loadError" class="splash">
+			<view class="splash-brand">
+				<image class="splash-logo" src="/static/splash-logo.png" mode="aspectFit"></image>
+				<text class="splash-name">Blinkora</text>
+				<text class="splash-subtitle">闪念 · 笔记 · 记忆库</text>
+			</view>
+			<text class="splash-footer">正在进入你的知识空间</text>
+		</view>
+		<view v-if="!isCheckingConfig && (serverUrl.length == 0 || loadError)" class="state">
+			<text class="title">页面加载失败</text>
+			<text class="url">{{ serverUrl }}</text>
+			<text class="message">{{ errorMessage }}</text>
+			<text class="hint">如果你填的是 localhost 或 127.0.0.1，手机会访问自己，请换成电脑的局域网 IP。</text>
+			<view class="actions">
+				<button class="btn" @click="reloadWebView">重试</button>
+				<button class="btn secondary" @click="resetServerUrl">换地址</button>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script>
+	let blinkoraWebviewContext = null as WebViewContext | null
+	let pendingExitTime = 0
+	let splashStartedAt = 0
+	const EXIT_CONFIRM_WINDOW_MS = 1800
+	const SPLASH_MIN_VISIBLE_MS = 520
+	const BLINKORA_NATIVE_BACK_SCRIPT =
+		"(function () {" +
+			"var event = new CustomEvent('blinkora:native-back', { cancelable: true, detail: { source: 'uni-app' } });" +
+			"window.dispatchEvent(event);" +
+			"if (!event.defaultPrevented) { window.history.back(); }" +
+		"})();"
+
+	export default {
+		data() {
+			return {
+				serverUrl: '',
+				loadError: false,
+				hasLoaded: false,
+				isCheckingConfig: true,
+				isSplashVisible: true,
+				errorMessage: '正在读取服务器地址...',
+				webviewKey: 0
+			}
+		},
+		onLoad() {
+			pendingExitTime = 0
+			splashStartedAt = Date.now()
+			const savedUrl = uni.getStorageSync('blinkora_server_url') as string | null
+			if (savedUrl != null && savedUrl.length > 0) {
+				this.serverUrl = savedUrl
+				this.isCheckingConfig = false
+			} else {
+				uni.redirectTo({ url: '/pages/index/index' })
+			}
+		},
+		onReady() {
+			// #ifdef APP
+			blinkoraWebviewContext = uni.createWebViewContext('blinkora-webview', this)
+			// #endif
+		},
+		onUnload() {
+			blinkoraWebviewContext = null
+			pendingExitTime = 0
+		},
+		onBackPress(_options: OnBackPressOptions): boolean {
+			// #ifdef APP-ANDROID
+			return this.handleSystemBack()
+			// #endif
+			return false
+		},
+		methods: {
+			handleLoading(_event: UniWebViewLoadingEvent) {
+				this.isCheckingConfig = false
+				this.loadError = false
+				this.errorMessage = ''
+			},
+			handleLoad(_event: UniWebViewLoadEvent) {
+				this.hasLoaded = true
+				this.isCheckingConfig = false
+				this.loadError = false
+				this.errorMessage = ''
+				pendingExitTime = 0
+				this.hideSplashAfterMinimumDuration()
+			},
+			handleError(event: UniWebViewErrorEvent) {
+				console.log(JSON.stringify(event.detail))
+				const detail = event.detail
+				if (this.hasLoaded) {
+					return
+				}
+				this.isCheckingConfig = false
+				this.isSplashVisible = false
+				this.loadError = true
+				if (detail.errMsg.length > 0) {
+					this.errorMessage = detail.errMsg + '（错误码：' + detail.errCode + '）'
+				} else {
+					this.errorMessage = '服务器没有返回可显示的页面，或手机无法访问这个地址。'
+				}
+			},
+			reloadWebView() {
+				if (this.serverUrl.length == 0) {
+					this.resetServerUrl()
+					return
+				}
+				pendingExitTime = 0
+				splashStartedAt = Date.now()
+				this.isCheckingConfig = false
+				this.isSplashVisible = true
+				this.loadError = false
+				this.hasLoaded = false
+				this.errorMessage = ''
+				this.webviewKey = this.webviewKey + 1
+				// #ifdef APP
+				setTimeout(() => {
+					blinkoraWebviewContext = uni.createWebViewContext('blinkora-webview', this)
+				}, 0)
+				// #endif
+			},
+			resetServerUrl() {
+				pendingExitTime = 0
+				this.isCheckingConfig = false
+				this.isSplashVisible = false
+				uni.removeStorageSync('blinkora_server_url')
+				uni.redirectTo({ url: '/pages/index/index' })
+			},
+			hideSplashAfterMinimumDuration() {
+				const elapsed = Date.now() - splashStartedAt
+				const delay = elapsed >= SPLASH_MIN_VISIBLE_MS ? 0 : SPLASH_MIN_VISIBLE_MS - elapsed
+				setTimeout(() => {
+					this.isSplashVisible = false
+				}, delay)
+			},
+			handleSystemBack(): boolean {
+				if (this.isCheckingConfig) {
+					return true
+				}
+
+				if (this.serverUrl.length == 0 || this.loadError) {
+					this.resetServerUrl()
+					return true
+				}
+
+				if (this.dispatchNativeBackToWeb()) {
+					const now = Date.now()
+					if (pendingExitTime > 0 && now - pendingExitTime < EXIT_CONFIRM_WINDOW_MS) {
+						pendingExitTime = 0
+						uni.exit()
+						return true
+					}
+
+					pendingExitTime = now
+					setTimeout(() => {
+						if (Date.now() - pendingExitTime >= EXIT_CONFIRM_WINDOW_MS) {
+							pendingExitTime = 0
+						}
+					}, EXIT_CONFIRM_WINDOW_MS)
+					return true
+				}
+
+				return this.confirmExit()
+			},
+			dispatchNativeBackToWeb(): boolean {
+				if (blinkoraWebviewContext == null) {
+					return false
+				}
+
+				blinkoraWebviewContext?.evalJS(BLINKORA_NATIVE_BACK_SCRIPT)
+				return true
+			},
+			confirmExit(): boolean {
+				const now = Date.now()
+				if (pendingExitTime == 0 || now - pendingExitTime >= 2000) {
+					uni.showToast({
+						title: '再按一次退出应用',
+						position: 'bottom',
+					})
+					pendingExitTime = now
+					return true
+				}
+
+				pendingExitTime = 0
+				uni.exit()
+				return true
+			}
+		}
+	}
+</script>
+
+<style>
+	.container {
+		width: 100%;
+		flex: 1;
+		position: relative;
+		background-color: #ffffff;
+	}
+	.status-safe {
+		height: var(--status-bar-height);
+		background-color: #ffffff;
+	}
+	.webview {
+		width: 100%;
+		flex: 1;
+	}
+	.splash {
+		position: absolute;
+		left: 0;
+		right: 0;
+		top: 0;
+		bottom: 0;
+		background-color: #ffffff;
+		align-items: center;
+	}
+	.splash-brand {
+		position: absolute;
+		left: 0;
+		right: 0;
+		top: 42%;
+		transform: translateY(-50%);
+		align-items: center;
+	}
+	.splash-logo {
+		width: 150px;
+		height: 150px;
+		margin-bottom: 26px;
+	}
+	.splash-name {
+		font-size: 32px;
+		line-height: 38px;
+		font-weight: bold;
+		color: #111827;
+		margin-bottom: 12px;
+	}
+	.splash-subtitle {
+		font-size: 14px;
+		line-height: 20px;
+		font-weight: 600;
+		color: #6b7280;
+	}
+	.splash-footer {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 66px;
+		text-align: center;
+		font-size: 12px;
+		line-height: 18px;
+		font-weight: 600;
+		color: #a1a1aa;
+	}
+	.state {
+		flex: 1;
+		padding: 24px;
+		justify-content: center;
+		background-color: #0f0f1a;
+	}
+	.title {
+		font-size: 20px;
+		font-weight: bold;
+		color: #ffffff;
+		margin-bottom: 12px;
+	}
+	.url {
+		font-size: 13px;
+		color: #c4b5fd;
+		margin-bottom: 12px;
+	}
+	.message {
+		font-size: 14px;
+		color: #fecaca;
+		margin-bottom: 12px;
+	}
+	.hint {
+		font-size: 13px;
+		color: #a5b4fc;
+		line-height: 20px;
+		margin-bottom: 20px;
+	}
+	.actions {
+		flex-direction: row;
+	}
+	.btn {
+		flex: 1;
+		height: 42px;
+		background-color: #7c3aed;
+		border-radius: 8px;
+		color: #ffffff;
+		font-size: 15px;
+		border: none;
+		margin-right: 10px;
+	}
+	.secondary {
+		background-color: #374151;
+		margin-right: 0;
+	}
+	.btn::after {
+		border: none;
+	}
+</style>
